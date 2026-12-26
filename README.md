@@ -15,8 +15,14 @@ browser-bridge
 ## Browser Modes
 
 ```bash
-# Persistent isolated profile (default: ~/.browser-bridge/profile)
+# Persistent isolated profile (default: ~/.browser-bridge/profile, or ~/.browser-bridge/brave-profile for Brave)
 browser-bridge
+
+# Dedicated Brave profile (keeps logins separate and never blocks your personal Brave windows)
+browser-bridge --browser brave
+
+# Open your dedicated profile directly to sign into sites once and save cookies
+browser-bridge login https://example.com
 
 # Ephemeral in-memory browser profile (nothing persisted on disk)
 browser-bridge --isolated
@@ -25,9 +31,21 @@ browser-bridge --isolated
 browser-bridge --extension
 browser-bridge --extension --profile-dir-name "Profile 1"
 
-# Attach to an existing Chrome instance launched with --remote-debugging-port=9222
+# Attach to an existing Chrome/Brave instance launched with --remote-debugging-port=9222
 browser-bridge --cdp-endpoint http://127.0.0.1:9222
 ```
+
+To make Brave (or a custom Chromium binary) your permanent default, set `browser`, `executablePath`, and `profileDir` in `~/.browser-bridge/config.json`:
+
+```json
+{
+  "browser": "brave",
+  "executablePath": "/path/to/brave",
+  "profileDir": "/path/to/.browser-bridge/brave-profile"
+}
+```
+
+By default, Browser Bridge warms up and opens the dedicated browser window immediately on startup so Gemini's first tool call does not hit a cold-start timeout. Pass `--no-launch` to keep lazy launch behavior. Playwright snapshot/log files are stored under `~/.browser-bridge/output` so they never clutter your working directory.
 
 ## Terminal UI Shortcuts
 
@@ -46,21 +64,24 @@ Pass `--no-tui` (or pipe stdout) for plain-text log output.
 
 | Command / Flag | Description |
 | :--- | :--- |
+| `browser-bridge login [url]` | Open your dedicated configured profile directly to sign into sites and save cookies |
 | `browser-bridge setup` | Interactive setup for a fixed Cloudflare named tunnel (`~/.browser-bridge/config.json`; token input is hidden) |
-| `browser-bridge status` | Show tunnel mode, tunnel ID, public URL, masked auth token, and port status |
-| `browser-bridge rotate-token` | Generate a new auth token (preserves named tunnel config) |
+| `browser-bridge status` | Show browser, profile, tunnel mode, tunnel ID, public URL, masked auth token, and port status |
+| `browser-bridge rotate-token` | Generate a new auth token (preserves named tunnel and browser config) |
 | `-p, --port <port>` | Local auth-proxy port (default `3100`; auto-fallback `3101-3120` unless explicit or using a named tunnel) |
 | `--isolated` | Ephemeral in-memory browser profile |
-| `--profile <dir>` | Custom user data dir (default `~/.browser-bridge/profile`) |
+| `--profile <dir>` | Custom user data dir (default `~/.browser-bridge/profile`, or `~/.browser-bridge/brave-profile` for Brave) |
 | `--extension` | Connect to your running Chrome/Edge via the Playwright Extension |
 | `--profile-dir-name <name>` | Chrome/Edge profile dir name for `--extension` (e.g. `"Profile 1"`) |
 | `--headless` | Run browser headless (ignored with `--extension`) |
-| `--browser <name>` | `chromium`, `chrome`, `msedge`, `firefox`, or `webkit` |
+| `--browser <name>` | `brave`, `chromium`, `chrome`, `msedge`, `firefox`, or `webkit` |
+| `--executable-path <path>` | Custom Chromium/Brave executable path |
 | `--cdp-endpoint <url>` | Attach to a running browser CDP endpoint (e.g. `http://127.0.0.1:9222`) |
 | `--caps <list>` | Extra Playwright capabilities (`vision,pdf,devtools`) |
 | `--viewport-size <WxH>` | Initial viewport size (e.g. `1280x720`) |
 | `--tunnel-health-interval <s>` | Quick-tunnel probe interval in seconds (default `30`; `0` disables) |
 | `--no-tunnel-health-check` | Disable periodic quick-tunnel health probing |
+| `--no-launch` | Do not auto-open the browser window on startup |
 | `--no-tui` | Disable the full-screen terminal UI |
 
 ## Fixed Named Tunnel (With or Without a Custom Domain)

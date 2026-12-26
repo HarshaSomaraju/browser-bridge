@@ -30,9 +30,11 @@ function parseCliArgs(argv = [], env = process.env) {
   let headless = false;
   let extension = false;
   let noTui = false;
+  let noLaunch = false;
   let profileDir = '';
   let profileDirName = '';
   let browser = '';
+  let executablePath = '';
   let cdpEndpoint = '';
   let caps = '';
   let viewportSize = '';
@@ -51,6 +53,8 @@ function parseCliArgs(argv = [], env = process.env) {
       extension = true;
     } else if (arg === '--no-tui') {
       noTui = true;
+    } else if (arg === '--no-launch') {
+      noLaunch = true;
     } else if (arg === '--port' || arg === '-p') {
       cliPortRaw = readFlagValue(argv, i++, arg);
       cliPortSource = arg;
@@ -74,6 +78,10 @@ function parseCliArgs(argv = [], env = process.env) {
       browser = readFlagValue(argv, i++, arg);
     } else if (arg.startsWith('--browser=')) {
       browser = arg.slice('--browser='.length);
+    } else if (arg === '--executable-path') {
+      executablePath = readFlagValue(argv, i++, arg);
+    } else if (arg.startsWith('--executable-path=')) {
+      executablePath = arg.slice('--executable-path='.length);
     } else if (arg === '--cdp-endpoint') {
       cdpEndpoint = readFlagValue(argv, i++, arg);
     } else if (arg.startsWith('--cdp-endpoint=')) {
@@ -120,7 +128,8 @@ function parseCliArgs(argv = [], env = process.env) {
   }
 
   const subcommand = positionalArgs[0] ? positionalArgs[0].toLowerCase() : '';
-  if (subcommand && !['setup', 'rotate-token', 'status'].includes(subcommand)) {
+  const loginUrl = subcommand === 'login' ? (positionalArgs[1] || '') : '';
+  if (subcommand && !['setup', 'rotate-token', 'status', 'login'].includes(subcommand)) {
     throw new Error(`Unknown subcommand: ${positionalArgs[0]}`);
   }
 
@@ -132,13 +141,16 @@ function parseCliArgs(argv = [], env = process.env) {
     headless,
     extension,
     noTui,
+    noLaunch,
     profileDir,
     profileDirName,
     browser,
+    executablePath,
     cdpEndpoint,
     caps,
     viewportSize,
-    subcommand
+    subcommand,
+    loginUrl
   };
 }
 
@@ -149,6 +161,7 @@ function formatCliHelp(version = '') {
     '',
     'Usage:',
     '  browser-bridge [options]',
+    '  browser-bridge login [url]',
     '  browser-bridge setup',
     '  browser-bridge status',
     '  browser-bridge rotate-token',
@@ -156,16 +169,18 @@ function formatCliHelp(version = '') {
     'Options:',
     '  -p, --port <port>                 Local auth-proxy MCP port (default: 3100; auto-fallback 3101-3120 unless explicit)',
     '      --isolated                    Use an ephemeral in-memory browser profile (no saved cookies/state)',
-    '      --profile <dir>               Custom Playwright user-data-dir (default: ~/.browser-bridge/profile)',
+    '      --profile <dir>               Custom Playwright user-data-dir (default: ~/.browser-bridge/brave-profile for Brave)',
     '      --extension                   Connect to your running Chrome/Edge via the Playwright Extension',
     '      --profile-dir-name <name>     Chrome/Edge profile dir name for --extension (e.g. "Profile 1")',
     '      --headless                    Run the browser without a visible window',
-    '      --browser <name>              Browser engine/channel (chromium, chrome, msedge, firefox, webkit)',
+    '      --browser <name>              Browser engine/channel (brave, chromium, chrome, msedge, firefox, webkit)',
+    '      --executable-path <path>      Custom Chromium/Brave browser binary path',
     '      --cdp-endpoint <url>          Attach to an existing browser CDP endpoint (e.g. http://127.0.0.1:9222)',
     '      --caps <list>                 Extra Playwright MCP capabilities (vision,pdf,devtools)',
     '      --viewport-size <WxH>         Initial viewport size (e.g. 1280x720)',
     '      --tunnel-health-interval <s>  Quick-tunnel probe interval in seconds (default: 30; 0 disables)',
     '      --no-tunnel-health-check      Disable periodic quick-tunnel health probing',
+    '      --no-launch                   Do not auto-open the browser window on startup (lazy launch on first tool call)',
     '      --no-tui                      Disable the full-screen terminal UI and print plain logs',
     '  -h, --help                        Show this help message and exit',
     '',

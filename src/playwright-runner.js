@@ -105,10 +105,12 @@ function buildPlaywrightMcpArgs({
   internalPort,
   profileDir,
   profileDirName = '',
+  outputDir = '',
   isolated = false,
   headless = false,
   extension = false,
   browser = '',
+  executablePath = '',
   cdpEndpoint = '',
   caps = '',
   viewportSize = ''
@@ -131,12 +133,67 @@ function buildPlaywrightMcpArgs({
     args.push('--user-data-dir', profileDir);
   }
 
+  if (outputDir) {
+    fs.mkdirSync(outputDir, { recursive: true });
+    args.push('--output-dir', outputDir);
+  }
+
   if (headless && !extension) args.push('--headless');
-  if (browser) args.push('--browser', browser);
+  if (executablePath) {
+    args.push('--executable-path', executablePath);
+  } else if (browser && browser.toLowerCase() !== 'brave') {
+    args.push('--browser', browser);
+  }
   if (caps) args.push('--caps', caps);
   if (viewportSize) args.push('--viewport-size', viewportSize);
 
   return args;
+}
+
+async function warmUpPlaywrightMcp(port, { timeoutMs = 20000 } = {}) {
+  const post = async (sessionId, body) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const headers = {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream'
+      };
+      if (sessionId) headers['Mcp-Session-Id'] = sessionId;
+      const res = await fetch(`http://localhost:${port}/mcp`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        signal: controller.signal
+      });
+      await res.text();
+      return { status: res.status, sessionId: res.headers.get('mcp-session-id') };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const init = await post(null, {
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: {
+      protocolVersion: '2025-03-26',
+      capabilities: {},
+      clientInfo: { name: 'browser-bridge-warmup', version: '1.2.0' }
+    }
+  });
+  if (!init.sessionId) {
+    throw new Error(`Warm-up initialize returned HTTP ${init.status} without Mcp-Session-Id`);
+  }
+  await post(init.sessionId, { jsonrpc: '2.0', method: 'notifications/initialized' });
+  const tabs = await post(init.sessionId, {
+    jsonrpc: '2.0',
+    id: 2,
+    method: 'tools/call',
+    params: { name: 'browser_tabs', arguments: { action: 'list' } }
+  });
+  return { status: tabs.status };
 }
 
 function killProcessTree(child) {
@@ -175,10 +232,12 @@ async function startPlaywrightMcp({
   internalPort,
   profileDir,
   profileDirName = '',
+  outputDir = '',
   isolated = false,
   headless = false,
   extension = false,
   browser = '',
+  executablePath = '',
   cdpEndpoint = '',
   caps = '',
   viewportSize = '',
@@ -189,10 +248,12 @@ async function startPlaywrightMcp({
     internalPort: port,
     profileDir,
     profileDirName,
+    outputDir,
     isolated,
     headless,
     extension,
     browser,
+    executablePath,
     cdpEndpoint,
     caps,
     viewportSize
@@ -233,6 +294,7 @@ module.exports = {
   getFreeLoopbackPort,
   waitForPortOpen,
   buildPlaywrightMcpArgs,
+  warmUpPlaywrightMcp,
   killProcessTree,
   startPlaywrightMcp
 };

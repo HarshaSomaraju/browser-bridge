@@ -5,11 +5,12 @@ const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
 const readline = require('node:readline');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 
 const pkg = require('../package.json');
 const {
   getPaths,
+  detectBraveExecutable,
   readConfig,
   writeConfig,
   isValidPublicUrl,
@@ -20,7 +21,7 @@ const {
 const { parseCliArgs, formatCliHelp } = require('../src/cli');
 const { ensureCloudflaredBinary } = require('../src/cloudflared');
 const { createTunnelManager, parseTunnelCliOptions } = require('../src/tunnel-manager');
-const { startPlaywrightMcp } = require('../src/playwright-runner');
+const { startPlaywrightMcp, warmUpPlaywrightMcp } = require('../src/playwright-runner');
 const { chooseAvailablePort, createAuthProxy } = require('../src/auth-proxy');
 const {
   C,
@@ -178,15 +179,70 @@ async function runSetup(paths) {
   process.stdout.write(`  ${C.slate}Start it with: ${C.white}browser-bridge${C.reset}\n\n`);
 }
 
+function resolveBrowserSettings(cli, savedConfig, paths) {
+  const browser = (cli.browser || (cli.extension ? '' : savedConfig.browser) || '').trim();
+  const isBrave = browser.toLowerCase() === 'brave';
+  let executablePath = (
+    cli.executablePath ||
+    (!cli.extension && (!cli.browser || isBrave) ? savedConfig.executablePath : '') ||
+    ''
+  ).trim();
+
+  if (isBrave && !executablePath) {
+    executablePath = detectBraveExecutable();
+    if (!executablePath) {
+      throw new Error('Could not find Brave browser executable. Pass --executable-path <path-to-brave>.');
+    }
+  }
+
+  const profileDir = cli.profileDir
+    ? path.resolve(cli.profileDir)
+    : savedConfig.profileDir && (!cli.browser || isBrave)
+      ? path.resolve(savedConfig.profileDir)
+      : isBrave
+        ? paths.braveProfileDir
+        : paths.profileDir;
+
+  return { browser, isBrave, executablePath, profileDir };
+}
+
+function runLogin(browserSettings, loginUrl) {
+  const exe = browserSettings.executablePath;
+  if (!exe) {
+    throw new Error(
+      'No browser executable path configured. Configure Brave in ~/.browser-bridge/config.json or pass --browser brave / --executable-path <path>.'
+    );
+  }
+  fs.mkdirSync(browserSettings.profileDir, { recursive: true });
+  const launchArgs = [`--user-data-dir=${browserSettings.profileDir}`, '--no-first-run'];
+  if (loginUrl) launchArgs.push(loginUrl);
+
+  const proc = spawn(exe, launchArgs, {
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: false
+  });
+  proc.unref();
+
+  const label = browserSettings.isBrave ? 'Brave' : (browserSettings.browser || 'Browser');
+  process.stdout.write(`\n  ${C.voltBold}● [LAUNCHED]${C.reset} Opened dedicated ${label} profile:\n`);
+  process.stdout.write(`  ${C.slate}Profile:${C.reset} ${browserSettings.profileDir}\n`);
+  if (loginUrl) process.stdout.write(`  ${C.slate}URL:${C.reset}     ${C.cyan}${loginUrl}${C.reset}\n`);
+  process.stdout.write(`  ${C.slate}Sign in to your sites, then close that window before running \`browser-bridge\`.${C.reset}\n\n`);
+}
+
 async function runStatus(paths, port) {
   const cfg = readConfig(paths.configPath);
   const named = Boolean(cfg.tunnelToken && isValidPublicUrl(cfg.publicUrl));
   const listening = await isPortListening(port, '127.0.0.1');
   const tunnelId = cfg.tunnelToken ? decodeTunnelId(cfg.tunnelToken) : '';
+  const profileShown = cfg.profileDir || (cfg.browser.toLowerCase() === 'brave' ? paths.braveProfileDir : paths.profileDir);
 
   process.stdout.write(`\n  ${C.voltBold}● BROWSER BRIDGE v${pkg.version}${C.reset}\n`);
   process.stdout.write(`  ${C.slate}Config:${C.reset}      ${paths.configPath}\n`);
-  process.stdout.write(`  ${C.slate}Profile:${C.reset}     ${paths.profileDir}\n`);
+  process.stdout.write(`  ${C.slate}Browser:${C.reset}     ${cfg.browser || 'default (Playwright Chrome)'}\n`);
+  if (cfg.executablePath) process.stdout.write(`  ${C.slate}Executable:${C.reset}  ${cfg.executablePath}\n`);
+  process.stdout.write(`  ${C.slate}Profile:${C.reset}     ${profileShown}\n`);
   process.stdout.write(`  ${C.slate}Logs:${C.reset}        ${path.join(paths.logsDir, 'requests.log')}\n`);
   process.stdout.write(`  ${C.slate}Tunnel Mode:${C.reset} ${named ? `${C.voltBold}NAMED${C.reset}` : `${C.cyanBold}QUICK${C.reset}`}\n`);
   if (tunnelId) process.stdout.write(`  ${C.slate}Tunnel ID:${C.reset}   ${tunnelId}\n`);
@@ -206,7 +262,7 @@ function appendLogFile(logsDir, line) {
   }
 }
 
-function describeBrowserMode(cli, effectiveProfileDir) {
+function describeBrowserMode(cli, browserSettings) {
   let desc;
   if (cli.extension) {
     desc = cli.profileDirName
@@ -215,12 +271,14 @@ function describeBrowserMode(cli, effectiveProfileDir) {
   } else if (cli.cdpEndpoint) {
     desc = `CDP (${cli.cdpEndpoint})`;
   } else if (cli.isolated) {
-    desc = 'Isolated (in-memory)';
+    desc = `${browserSettings.isBrave ? 'Brave ' : ''}Isolated (in-memory)`;
+  } else if (browserSettings.isBrave) {
+    desc = `Brave profile (${browserSettings.profileDir})`;
   } else {
-    desc = `Profile (${effectiveProfileDir})`;
+    desc = `Profile (${browserSettings.profileDir})`;
   }
   const extras = [];
-  if (cli.browser) extras.push(cli.browser);
+  if (cli.browser && !browserSettings.isBrave) extras.push(cli.browser);
   if (cli.headless && !cli.extension) extras.push('headless');
   if (cli.caps) extras.push(`caps:${cli.caps}`);
   return extras.length ? `${desc} [${extras.join(', ')}]` : desc;
@@ -262,6 +320,12 @@ async function main() {
   }
 
   const savedConfig = readConfig(paths.configPath);
+  if (cli.subcommand === 'login') {
+    const browserSettings = resolveBrowserSettings(cli, savedConfig, paths);
+    runLogin(browserSettings, cli.loginUrl);
+    return;
+  }
+
   if (savedConfig.tunnelToken && !isValidPublicUrl(savedConfig.publicUrl)) {
     process.stderr.write(`\n  ${C.redBold}● [CONFIG ERROR]${C.reset} A tunnel token is saved but publicUrl is missing or invalid.\n`);
     process.stderr.write(`  ${C.slate}Run \`browser-bridge setup\` to set a valid https:// URL or clear the token.${C.reset}\n\n`);
@@ -276,8 +340,9 @@ async function main() {
     explicit: cli.explicitPort || useNamedTunnel
   });
 
-  const effectiveProfileDir = cli.profileDir ? path.resolve(cli.profileDir) : paths.profileDir;
-  const browserModeDesc = describeBrowserMode(cli, effectiveProfileDir);
+  const browserSettings = resolveBrowserSettings(cli, savedConfig, paths);
+  const effectiveProfileDir = browserSettings.profileDir;
+  const browserModeDesc = describeBrowserMode(cli, browserSettings);
   const useTui = Boolean(process.stdout.isTTY && !cli.noTui);
   const tui = createTuiController({ version: pkg.version });
 
@@ -406,10 +471,12 @@ async function main() {
   const startMcp = () => startPlaywrightMcp({
     profileDir: effectiveProfileDir,
     profileDirName: cli.profileDirName,
+    outputDir: paths.outputDir,
     isolated: cli.isolated,
     headless: cli.headless,
     extension: cli.extension,
-    browser: cli.browser,
+    browser: browserSettings.browser,
+    executablePath: browserSettings.executablePath,
     cdpEndpoint: cli.cdpEndpoint,
     caps: cli.caps,
     viewportSize: cli.viewportSize,
@@ -448,6 +515,16 @@ async function main() {
     state.mcpStatus = 'failed';
     restoreTerminal();
     throw err;
+  }
+
+  if (!cli.noLaunch && !cli.headless && !cli.extension && !cli.cdpEndpoint) {
+    const targetName = browserSettings.isBrave ? 'Brave' : (browserSettings.browser || 'browser');
+    logLine(`Opening dedicated ${targetName} window...`);
+    warmUpPlaywrightMcp(currentMcp.port).then(() => {
+      logLine(`Dedicated ${targetName} window ready.`);
+    }).catch((err) => {
+      logLine(`${C.redBold}Browser warm-up failed:${C.reset} ${err.message}`);
+    });
   }
 
   const proxy = createAuthProxy({

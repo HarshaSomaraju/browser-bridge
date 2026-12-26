@@ -28,9 +28,43 @@ function getPaths(homeDir = DEFAULT_HOME_DIR) {
     homeDir,
     configPath: path.join(homeDir, 'config.json'),
     profileDir: path.join(homeDir, 'profile'),
+    braveProfileDir: path.join(homeDir, 'brave-profile'),
+    outputDir: path.join(homeDir, 'output'),
     logsDir: path.join(homeDir, 'logs'),
     binDir: path.join(homeDir, 'bin')
   };
+}
+
+function getBraveCandidates(platform = process.platform, env = process.env) {
+  if (platform === 'win32') {
+    const localAppData = env.LOCALAPPDATA || '';
+    const programFiles = env.ProgramFiles || 'C:\\Program Files';
+    const programFilesX86 = env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+    return [
+      path.join(programFiles, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
+      path.join(programFilesX86, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
+      localAppData ? path.join(localAppData, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe') : ''
+    ].filter(Boolean);
+  }
+  if (platform === 'darwin') {
+    return [
+      '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
+      path.join(os.homedir(), 'Applications', 'Brave Browser.app', 'Contents', 'MacOS', 'Brave Browser')
+    ];
+  }
+  return [
+    '/usr/bin/brave-browser',
+    '/usr/bin/brave',
+    '/snap/bin/brave',
+    '/usr/local/bin/brave-browser'
+  ];
+}
+
+function detectBraveExecutable({ platform = process.platform, env = process.env, exists = fs.existsSync } = {}) {
+  for (const candidate of getBraveCandidates(platform, env)) {
+    if (exists(candidate)) return candidate;
+  }
+  return '';
 }
 
 function readConfig(configPath = getPaths().configPath) {
@@ -41,10 +75,20 @@ function readConfig(configPath = getPaths().configPath) {
       publicUrl: normalizePublicUrl(parsed.publicUrl),
       authToken: typeof parsed.authToken === 'string' && /^[a-f0-9]{32,}$/i.test(parsed.authToken)
         ? parsed.authToken
-        : ''
+        : '',
+      browser: typeof parsed.browser === 'string' ? parsed.browser.trim() : '',
+      executablePath: typeof parsed.executablePath === 'string' ? parsed.executablePath.trim() : '',
+      profileDir: typeof parsed.profileDir === 'string' ? parsed.profileDir.trim() : ''
     };
   } catch {
-    return { tunnelToken: '', publicUrl: '', authToken: '' };
+    return {
+      tunnelToken: '',
+      publicUrl: '',
+      authToken: '',
+      browser: '',
+      executablePath: '',
+      profileDir: ''
+    };
   }
 }
 
@@ -53,12 +97,15 @@ function writeConfig(partial, configPath = getPaths().configPath) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const existing = readConfig(configPath);
   const merged = { ...existing, ...partial };
-  const payload = JSON.stringify({
+  const payload = {
     tunnelToken: String(merged.tunnelToken || '').trim(),
     publicUrl: normalizePublicUrl(merged.publicUrl),
     authToken: String(merged.authToken || '')
-  }, null, 2) + '\n';
-  fs.writeFileSync(configPath, payload, { mode: 0o600 });
+  };
+  if (merged.browser) payload.browser = String(merged.browser).trim();
+  if (merged.executablePath) payload.executablePath = String(merged.executablePath).trim();
+  if (merged.profileDir) payload.profileDir = String(merged.profileDir).trim();
+  fs.writeFileSync(configPath, JSON.stringify(payload, null, 2) + '\n', { mode: 0o600 });
   try {
     fs.chmodSync(configPath, 0o600);
   } catch {
@@ -97,6 +144,8 @@ module.exports = {
   normalizePublicUrl,
   isValidPublicUrl,
   getPaths,
+  getBraveCandidates,
+  detectBraveExecutable,
   readConfig,
   writeConfig,
   generateAuthToken,

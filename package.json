@@ -1,6 +1,6 @@
 {
   "name": "browser-bridge",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Local-to-Web Browser Control MCP Harness — Expose Playwright MCP securely to Gemini Web & remote MCP clients via Cloudflare Tunnel",
   "main": "bin/browser-bridge.js",
   "bin": {

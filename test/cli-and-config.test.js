@@ -9,6 +9,7 @@ const path = require('node:path');
 const { parseCliArgs, formatCliHelp, DEFAULT_PORT } = require('../src/cli');
 const {
   getPaths,
+  detectBraveExecutable,
   readConfig,
   writeConfig,
   loadOrCreateAuthToken,
@@ -50,16 +51,22 @@ test('parseCliArgs handles port flags, env var, browser options, and subcommands
   assert.equal(extParsed.profileDirName, 'Profile 1');
   assert.equal(extParsed.noTui, true);
 
+  const loginParsed = parseCliArgs(['login', 'https://example.com', '--browser', 'brave', '--no-launch'], {});
+  assert.equal(loginParsed.subcommand, 'login');
+  assert.equal(loginParsed.loginUrl, 'https://example.com');
+  assert.equal(loginParsed.browser, 'brave');
+  assert.equal(loginParsed.noLaunch, true);
+
   assert.throws(() => parseCliArgs(['--extension', '--isolated'], {}), /Cannot combine/);
   assert.throws(() => parseCliArgs(['--extension', '--cdp-endpoint', 'http://127.0.0.1:9222'], {}), /Cannot combine/);
   assert.throws(() => parseCliArgs(['--profile-dir-name', 'Profile 1'], {}), /requires --extension/);
 
   assert.throws(() => parseCliArgs(['--port', '99999'], {}), /Invalid port/);
   assert.throws(() => parseCliArgs(['--unknown-flag'], {}), /Unknown option/);
-  assert.ok(formatCliHelp('1.1.0').includes('browser-bridge'));
+  assert.ok(formatCliHelp('1.2.0').includes('browser-bridge'));
 });
 
-test('config persists and rotates authToken without dropping named tunnel settings', () => {
+test('config persists browser settings alongside auth and tunnel config and detects Brave', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-cfg-'));
   try {
     const { configPath } = getPaths(tmpDir);
@@ -67,7 +74,13 @@ test('config persists and rotates authToken without dropping named tunnel settin
     assert.equal(first.source, 'generated');
     assert.match(first.token, /^[a-f0-9]{48}$/);
 
-    writeConfig({ tunnelToken: 'tok-abc', publicUrl: 'https://bb.example.com/mcp' }, configPath);
+    writeConfig({
+      tunnelToken: 'tok-abc',
+      publicUrl: 'https://bb.example.com/mcp',
+      browser: 'brave',
+      executablePath: '/opt/brave/brave',
+      profileDir: path.join(tmpDir, 'brave-profile')
+    }, configPath);
     const loaded = loadOrCreateAuthToken({ env: {}, configPath });
     assert.equal(loaded.source, 'config');
     assert.equal(loaded.token, first.token);
@@ -75,11 +88,21 @@ test('config persists and rotates authToken without dropping named tunnel settin
     const cfg = readConfig(configPath);
     assert.equal(cfg.tunnelToken, 'tok-abc');
     assert.equal(cfg.publicUrl, 'https://bb.example.com');
+    assert.equal(cfg.browser, 'brave');
+    assert.equal(cfg.executablePath, '/opt/brave/brave');
 
     const rotated = rotateAuthToken(configPath);
     assert.notEqual(rotated, first.token);
     assert.equal(readConfig(configPath).tunnelToken, 'tok-abc');
+    assert.equal(readConfig(configPath).browser, 'brave');
     assert.equal(readConfig(configPath).authToken, rotated);
+
+    const fakeMatch = detectBraveExecutable({
+      platform: 'linux',
+      env: {},
+      exists: (p) => p === '/usr/bin/brave-browser'
+    });
+    assert.equal(fakeMatch, '/usr/bin/brave-browser');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

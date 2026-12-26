@@ -33,6 +33,34 @@ test('buildPlaywrightMcpArgs handles --extension and --profile-dir-name cleanly'
   ]);
 });
 
+test('buildPlaywrightMcpArgs uses executablePath instead of --browser for Brave', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-args-'));
+  const outDir = path.join(tmpDir, 'output');
+  const profileDir = path.join(tmpDir, 'brave-profile');
+  try {
+    const args = buildPlaywrightMcpArgs({
+      internalPort: 4568,
+      profileDir,
+      outputDir: outDir,
+      browser: 'brave',
+      executablePath: '/opt/brave/brave'
+    });
+    assert.deepEqual(args, [
+      '--port', '4568',
+      '--host', '127.0.0.1',
+      '--shared-browser-context',
+      '--user-data-dir', profileDir,
+      '--output-dir', outDir,
+      '--executable-path', '/opt/brave/brave'
+    ]);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test('parseTunnelCliOptions supports BROWSER_BRIDGE_TUNNEL_HEALTH_INTERVAL_MS', () => {
   const opts = parseTunnelCliOptions([], { BROWSER_BRIDGE_TUNNEL_HEALTH_INTERVAL_MS: '45000' });
   assert.equal(opts.tunnelHealthIntervalMs, 45000);
