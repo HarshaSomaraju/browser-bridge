@@ -261,6 +261,8 @@ async function startPlaywrightMcp({
 
   const child = spawn(process.execPath, [cliPath, ...mcpArgs], {
     stdio: ['ignore', 'pipe', 'pipe'],
+    // Gemini never answers MCP pings, so the default 5s heartbeat kills its session after the first tool call.
+    env: { PLAYWRIGHT_MCP_PING_TIMEOUT_MS: '0', ...process.env },
     windowsHide: true
   });
 
